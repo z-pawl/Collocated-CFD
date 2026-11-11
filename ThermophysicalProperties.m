@@ -1,14 +1,13 @@
+% THERMOPHYSICALPROPERTIES Computes mixture thermophysical and transport properties.
 classdef ThermophysicalProperties < handle
     properties
-        % Dependencies
         grid Grid2D {mustBeScalarOrEmpty}
         flow FlowComponent {mustBeScalarOrEmpty}
         energy EnergyComponent {mustBeScalarOrEmpty}
         species_manager SpeciesManagerComponent {mustBeScalarOrEmpty}
 
-        D_AB double             % Binary diffusion coefficients (without the part depending on temperature and pressure) []
-        phi_visc double         % Coefficients used to calculate the mixture viscosity [-]
-
+        D_AB double             % Temperature/pressure-independent binary diffusion matrix [-]
+        phi_visc double         % Herning-Zipperer viscosity interaction parameters [-]
         solid_phase_thermal_conductivity (1,1) double % Solid phase thermal conductivity [W/(m*K)]
     end
     methods
@@ -91,9 +90,12 @@ classdef ThermophysicalProperties < handle
 
         % Function used to calculate the effective mass diffusivity in the
         % mixture for all species [m^2/s]
+        % Binary diffusion coefficients are calculated using the Fuller et al. expression
+        % The mixture-averaged diffusivity is calculated using the Blanc formula
+        % The effective diffusivity is calculated using the porosity of the medium
         function D = D_function(obj)
             % Returns mixture-averaged diffusivities for all species
-            % using the Wilke formula.
+            % using the Blanc formula.
 
             species_struct = obj.species_manager.species;
             species_names = keys(species_struct);
@@ -135,7 +137,7 @@ classdef ThermophysicalProperties < handle
                 end
         
                 D_i = (T .^ 1.75) ./ (P * PA_TO_BAR) ./ D_mix_inv;
-                D_i = D_i * CM2S_TO_M2S;  % Convert to m²/s
+                D_i = D_i * CM2S_TO_M2S;  % Convert to m^2/s
                 D_i = (1 - sqrt(1 - obj.flow.porosity)) .* D_i; % Calculating the effective diffusivity [m^2/s]
                 D(name_i) = D_i;
             end
@@ -152,6 +154,8 @@ classdef ThermophysicalProperties < handle
         end
     
         % Function used to calculate the heat capacity [J/(kg*K)]
+        % The molar heat capacity is calculated as mole-fraction-weighted sum of the molar heat capacities of the pure substances.
+        % The molar heat capacity is then converted to specific heat capacity using the mixture molar mass.
         function cp = cp_function(obj)
             species_map = obj.species_manager.species;
             species_list = values(species_map);
@@ -179,10 +183,12 @@ classdef ThermophysicalProperties < handle
             % Convert from molar to specific heat capacity
             % Unit of molar mass is g/mol, thus it has to be changed
             g_TO_kg = 1 / 1000;
-            cp = cp .* (M_mix * g_TO_kg);
+            cp = cp ./ (M_mix * g_TO_kg);
         end
     
         % Function used to calculate the thermal conductivity [W/(m*K)]
+        % Wassiljewa expression with Mason and Saxena modification is used to calculate the 
+        % mixture thermal conductivity. The thermal conductivity of the solid phase is also taken into account.
         function k = k_function(obj)
             % Nested helper function for phi [-]
             function phi = phi_f(Mi, Mj, visc_i, visc_j) 
@@ -235,6 +241,7 @@ classdef ThermophysicalProperties < handle
         end
     
         % Function used to calculate the dynamic viscosity [Pa*s]
+        % The Herning-Zipperer expression is used.
         function visc = visc_function(obj)
             species_map = obj.species_manager.species;
             species_list = values(species_map);

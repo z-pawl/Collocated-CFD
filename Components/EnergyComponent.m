@@ -1,6 +1,9 @@
+% ENERGYCOMPONENT Solves 2D axisymmetric thermal energy conservation equation.
+% Solves an equation: Cp * div(rho * v * T) = div(k * grad(T)) + Q
+% Where Q is the heat source term
 classdef EnergyComponent < IComponent
     properties
-        noi (1,1)           % Number of iterations
+        noi (1,1) double = 0        % Number of outer iterations [-]
 
         % Dependencies
         grid Grid2D {mustBeScalarOrEmpty}
@@ -11,11 +14,11 @@ classdef EnergyComponent < IComponent
 
         % Thermophysical properties
         k (:,:) double      % Thermal conductivity [W/(m*K)]
-        cp (:,:) double     % Heat Capacity % [J/(kg*K)]
+        cp (:,:) double     % Heat Capacity [J/(kg*K)]
 
         % Source terms
-        q (:,:) double      % Constant heat generation term [W]
-        qt (:,:) double     % Linear heat generation term q_total = q + qt * temp [W/K]
+        q (:,:) double      % Constant heat generation term [W/m^3]
+        qt (:,:) double     % Linear heat generation term q_total = q + qt * temp [W/(m^3*K)]
 
         % Functions used to calculate physical properties
         k_function (1,1) function_handle = @(x) ones(x.grid.sz);
@@ -99,8 +102,6 @@ classdef EnergyComponent < IComponent
             % Heat capacity [J/(kg*K)]
             [cp_x, cp_r] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.cp);
 
-            clear lin_int_coeffs_x lin_int_coeffs_r;
-
             % Values and normal derivatives of temperature at faces
             % Coefficients for normal derivatives
             [coeffs_x_n_der_temp, coeffs_r_n_der_temp] = central_differencing_scheme(obj.grid);
@@ -109,17 +110,11 @@ classdef EnergyComponent < IComponent
             % Values of normal derivatives [K/m]
             [n_der_temp_x, n_der_temp_r] = evaluate_faces(coeffs_x_n_der_temp, coeffs_r_n_der_temp, obj.temp);
 
-            % Coefficients for the upwind scheme
+            % Face values calculated using the deferred correction approach
             [coeffs_x_upwind, coeffs_r_upwind] = upwind_scheme(obj.grid, obj.flow.vx_faces, obj.flow.vr_faces);
-            
-            % Coefficients for the TVD scheme
             [coeffs_x_TVD, coeffs_r_TVD] = TVD_scheme(obj.grid, obj.flow.vx_faces, obj.flow.vr_faces, @van_leer_flux_limiter, n_der_temp_x, n_der_temp_r);
-
-            % Coefficeints for the deferred scheme
             [coeffs_x_temp_deferred, coeffs_r_temp_deferred] = deferred_correction_face(coeffs_x_upwind, coeffs_r_upwind, coeffs_x_TVD, coeffs_r_TVD, obj.temp);
             [coeffs_x_temp_deferred, coeffs_r_temp_deferred] = obj.temp_bds.apply_boundary_condition_value(coeffs_x_temp_deferred, coeffs_r_temp_deferred);
-
-            clear n_der_temp_x n_der_temp_r coeffs_x_upwind coeffs_r_upwind coeffs_x_TVD coeffs_r_TVD;
 
 
             % F = rho * cp * v * A [W/K]
@@ -130,11 +125,12 @@ classdef EnergyComponent < IComponent
             Dx = k_x .* obj.grid.face_area_x;
             Dr = k_r .* obj.grid.face_area_r;
 
+            % Varying heat capacity correction - advective term of the energy equation is equal to cp * div(rho * v * T)
+            % but is formulated as div(rho * cp * v * T) in the solver, therefore rho * v * T * grad(cp) term is added to the source term.
+            cp_correction = obj.flow.rho .* obj.temp .* (obj.flow.vx .* (cp_x(2:end,:)-cp_x(1:end-1,:)) ./ obj.grid.dx + obj.flow.vr .* (cp_r(:,2:end)-cp_r(:,1:end-1)) ./ obj.grid.dr); % [W/m^3]
 
-            clear rho_x rho_r k_x k_r cp_x cp_r;
 
-
-            coeff = assemble_coeff_array(Fx, Fr, Dx, Dr, coeffs_x_temp_deferred, coeffs_r_temp_deferred, coeffs_x_n_der_temp, coeffs_r_n_der_temp, obj.q, obj.qt, obj.grid.volume);
+            coeff = assemble_coeff_array(Fx, Fr, Dx, Dr, coeffs_x_temp_deferred, coeffs_r_temp_deferred, coeffs_x_n_der_temp, coeffs_r_n_der_temp, obj.q + cp_correction, obj.qt, obj.grid.volume);
         end
 
         function converged = iterate(obj)
@@ -147,7 +143,7 @@ classdef EnergyComponent < IComponent
                 coeff = obj.get_coefficients();
     
                 % Solving the system of equations and updating the field using the relaxation factor
-                obj.temp = obj.temp + obj.relaxation_factor * (solve(coeff, obj.temp, obj.solver_iters, [1; 3; 2; 4], 1) - obj.temp);
+                obj.temp = obj.temp + obj.relaxation_factor * (solve_mex(coeff, obj.temp, obj.solver_iters, [1; 3; 2; 4], 1) - obj.temp);
             end
 
             % Updating properties

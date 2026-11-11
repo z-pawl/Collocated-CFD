@@ -1,3 +1,11 @@
+% UPWIND_SCHEME Calculates first-order upwind face interpolation coefficients.
+%
+% Inputs:
+%   grid (1,1) Grid2D - Computational grid object
+%   vel_x_faces, vel_r_faces (:,:) double - Face normal velocities [m/s]
+%
+% Outputs:
+%   coeffs_x, coeffs_r (:,:,3) double - Upwind face interpolation coefficients [aP, aN, b] ([-], [-], [variable dependent unit])
 function [coeffs_x, coeffs_r] = upwind_scheme(grid, vel_x_faces, vel_r_faces)
     arguments
         grid (1,1) Grid2D

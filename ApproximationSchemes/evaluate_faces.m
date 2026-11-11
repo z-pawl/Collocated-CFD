@@ -1,5 +1,11 @@
-% Function calculates values at faces using the provided coefficients [aP, aN, b]
-% val_f = aP * val_P + aN * val_N + b
+% EVALUATE_FACES Evaluates face values using scheme coefficients: val_f = aP*val_P + aN*val_N + b.
+%
+% Inputs:
+%   coeffs_x, coeffs_r (:,:,3) double - Scheme coefficients [aP, aN, b] [value type dependent unit]
+%   field (:,:) double - Cell-centered scalar field [variable dependent unit]
+%
+% Outputs:
+%   vals_x, vals_r (:,:) double - Interpolated face values [variable and value type dependent unit]
 function [vals_x, vals_r] = evaluate_faces(coeffs_x, coeffs_r, field)
     arguments
         coeffs_x (:,:,3) double

@@ -1,3 +1,13 @@
+% ENTROPY_GENERATION_SPECIES_DIFFUSION Calculates volumetric entropy generation from multicomponent mass diffusion.
+%
+% Inputs:
+%   grid (1,1) Grid2D - Computational grid
+%   energy_component (1,1) EnergyComponent - Temperature field [K]
+%   flow_component (1,1) FlowComponent - Pressure and density fields
+%   species_manager_component (1,1) SpeciesManagerComponent - Species properties, mass fractions, and diffusivities
+%
+% Outputs:
+%   entropy_generation (:,:) double - Local diffusion entropy generation rate [W/(m^3*K)]
 function entropy_generation = entropy_generation_species_diffusion(grid, energy_component, flow_component, species_manager_component)
     arguments
         grid (1,1) Grid2D
@@ -9,7 +19,7 @@ function entropy_generation = entropy_generation_species_diffusion(grid, energy_
     %% Entropy generation due to species diffusion is calculated using the following equation
     % s_gen = -Jk * grad(μk/T); [W/(m^3*K)]
     % Where:
-    % T - temperature [K], Jk - diffusive flux of species k [mol/(m^2*s)],
+    % T - temperature [K], Jk - molar diffusive flux of species k [mol/(m^2*s)],
     % μk - chemical potential of species k [J/mol]
 
     % Chemical potential of species k is described using the following
@@ -19,7 +29,7 @@ function entropy_generation = entropy_generation_species_diffusion(grid, energy_
     % μ0k - standard chemical potential of species k [J/mol]
     % R - universal gas constant [J/(mol*K)]
     % T - temperature [K]
-    % pi - partial pressure of species k [Pa]
+    % pk - partial pressure of species k [Pa]
     % p0 - reference pressure [Pa] = 1 bar = 10^5 Pa
 
     
@@ -67,14 +77,12 @@ function entropy_generation = entropy_generation_species_diffusion(grid, energy_
     [der_T_x, der_T_r] = evaluate_faces(coeff_der_T_x, coeff_der_T_r, energy_component.temp);
     gradient_T_x = (der_T_x(1:end-1,:) + der_T_x(2:end,:)) / 2;
     gradient_T_r = (der_T_r(:,1:end-1) + der_T_r(:,2:end)) / 2;
-    clear coeff_der_T_x coeff_der_T_r der_T_x der_T_r;
 
     % Pressure gradient [Pa/m]
     [coeff_der_P_x, coeff_der_P_r] = flow_component.p_bds.apply_boundary_condition_normal_derivative(coeff_der_x, coeff_der_r);
     [der_P_x, der_P_r] = evaluate_faces(coeff_der_P_x, coeff_der_P_r, flow_component.p);
     gradient_P_x = (der_P_x(1:end-1,:) + der_P_x(2:end,:)) / 2;
     gradient_P_r = (der_P_r(:,1:end-1) + der_P_r(:,2:end)) / 2;
-    clear coeff_der_P_x coeff_der_P_r der_P_x der_P_x;
 
     % Mass fractions gradients [1/m]
     gradient_Y_x = containers.Map;
@@ -88,7 +96,6 @@ function entropy_generation = entropy_generation_species_diffusion(grid, energy_
         gradient_Y_x(sp_name) = (der_Y_x(1:end-1,:) + der_Y_x(2:end,:)) / 2;
         gradient_Y_r(sp_name) = (der_Y_r(:,1:end-1) + der_Y_r(:,2:end)) / 2;
     end
-    clear coeff_der_Y_x coeff_der_Y_R der_Y_x der_Y_r;
 
     % Mixture molar mass gradient [g/(mol*m)]
     % As the mixture molar mass is calculated using the following formula:

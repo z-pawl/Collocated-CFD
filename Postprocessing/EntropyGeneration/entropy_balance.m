@@ -1,3 +1,17 @@
+% ENTROPY_BALANCE Verifies global domain entropy balance against volumetric generation.
+%
+% Inputs:
+%   grid (1,1) Grid2D - Grid geometry
+%   energy (1,1) EnergyComponent - Energy field and properties
+%   flow (1,1) FlowComponent - Velocity and pressure fields
+%   species_manager (1,1) SpeciesManagerComponent - Species properties and fluxes
+%   ent_gen_total (1,1) double - Integrated volumetric entropy generation [W/K]
+%   SC (1,1) double  - Steam-to-carbon ratio of the inlet mixture [-] 
+%
+% Outputs:
+%   rel_diff (1,1) double - Relative error between boundary balance and volume generation [-]
+%   s_gen, s_inlet, s_outlet, s_wall (1,1) double - Global entropy rates [W/K]
+%   s_inlet_conv, s_inlet_heat, s_inlet_diff (1,1) double - Inlet entropy flux components [W/K]
 function [rel_diff, s_gen, s_inlet, s_outlet, s_wall, s_inlet_conv, s_inlet_heat, s_inlet_diff] = entropy_balance(grid, energy, flow, species_manager, ent_gen_total, SC)
 % Universal gas constant [J/(mol*K)]
 R = 8.314472;
@@ -13,6 +27,8 @@ co2 = species_manager.species("CO2");
 
 %% Entropy flux due to convection
 
+% Linear interpolation suffices for the interpolation as the boundary values are defined by the boundary conditions, not interpolation method.
+
 % Polynomials of molar standard entropy [J/(mol*K)] in terms of temperature [K]
 ch4_S0 = [-1.94991128455512e-12, 1.09474452431210e-08, -3.72128688651781e-05, 0.121177457943402, 154.585965536217];
 h2o_S0 = [-7.06746263727913e-12, 3.83544978245327e-08, -8.70478509773900e-05, 0.128550749082486, 159.950878075594];
@@ -21,7 +37,7 @@ co_S0 = [-5.78838038824146e-12, 3.17167703576275e-08, -7.41426857456568e-05, 0.1
 co2_S0 = [-5.17096259801385e-12, 3.17813205704063e-08, -8.56319140061735e-05, 0.150895904430302, 177.428899696023];
 
 % Polynomials of molar standard Gibbs free energy (standard chemical
-% potential) [J/mol] in terms of temperatury [K]
+% potential) [J/mol] in terms of temperature [K]
 ch4_G0 = [-6.65102121866067e-10, 8.05690857694305e-06, -0.0560868114381124, -156.885601038810, -78661.9683940239];
 h2o_G0 = [-2.13305097598383e-09, 1.34786888731391e-05, -0.0482923241253257, -168.063329978702, -243553.843335180];
 h2_G0 = [-2.22000062580425e-09, 1.35068801121399e-05, -0.0423259033842999, -113.208443620762, -1288.26799630224];
@@ -64,24 +80,25 @@ outlet_T = T_x(end, :);
 inlet_rho = rho_x(1, :);
 outlet_rho = rho_x(end, :);
 
-% Inlet and outler molar fluxes [mol/(m^2s)]
+% Inlet and outlet molar fluxes [mol/(m^2s)]
 g_to_kg = 1 / 1000;
 inlet_n_flux = inlet_rho .* flow.vx_faces(1, :) ./ (species_manager.M_mix(1, :) * g_to_kg);
 outlet_n_flux = outlet_rho .* flow.vx_faces(end, :) ./ (species_manager.M_mix(end, :) * g_to_kg);
 
 % Inlet and outlet specific molar entropy of species [J/(mol*K)]
 % s_i = s^0_i - R ln(p / p_0) - R ln(x_i)
-inlet_s_ch4 = polyval(ch4_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_ch4);
-inlet_s_h2o = polyval(h2o_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_h2o);
-inlet_s_h2 = polyval(h2_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_h2);
-inlet_s_co = polyval(co_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_co);
-inlet_s_co2 = polyval(co2_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_co2);
+EPS = 1e-12;
+inlet_s_ch4 = polyval(ch4_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_ch4+EPS);
+inlet_s_h2o = polyval(h2o_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_h2o+EPS);
+inlet_s_h2 = polyval(h2_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_h2+EPS);
+inlet_s_co = polyval(co_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_co+EPS);
+inlet_s_co2 = polyval(co2_S0, inlet_T) - R * log(inlet_p / p_ref) - R * log(inlet_x_co2+EPS);
 
-outlet_s_ch4 = polyval(ch4_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_ch4);
-outlet_s_h2o = polyval(h2o_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_h2o);
-outlet_s_h2 = polyval(h2_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_h2);
-outlet_s_co = polyval(co_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_co);
-outlet_s_co2 = polyval(co2_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_co2);
+outlet_s_ch4 = polyval(ch4_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_ch4+EPS);
+outlet_s_h2o = polyval(h2o_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_h2o+EPS);
+outlet_s_h2 = polyval(h2_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_h2+EPS);
+outlet_s_co = polyval(co_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_co+EPS);
+outlet_s_co2 = polyval(co2_S0, outlet_T) - R * log(outlet_p / p_ref) - R * log(outlet_x_co2+EPS);
 
 % Inlet and outlet specific molar entropy [J/(mol*K)]
 % s = x_i * s_i
@@ -149,4 +166,3 @@ s_gen = s_outlet - s_inlet - s_wall;
 
 %% Relative difference
 rel_diff = (s_gen - ent_gen_total) / ent_gen_total;
-

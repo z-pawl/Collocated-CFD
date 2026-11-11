@@ -1,38 +1,31 @@
+% GRID2D 2D axisymmetric cylindrical / Cartesian finite volume mesh.
 classdef Grid2D < handle
     properties
-        % Size of the grid
-        sz (1,2) double
-
-        % Cell sizes along given direction
-        dx (:,1) double
-        dr (1,:) double
-
-        % Cell center positions along given direction
-        cent_pos_x (:,1) double
-        cent_pos_r (1,:) double
-
-        % Position of the center of faces perpendicular to given direction
-        face_pos_x (:,1) double
-        face_pos_r (1,:) double
-
-        % Area of faces perpendicular to given direction
-        face_area_x (:,:) double
-        face_area_r (:,:) double
-
-        % Cell volumes
-        volume (:,:) double
-
-        % Domain boundary
-        domain_boundary Boundaries {mustBeScalarOrEmpty}
+        sz (1,2) double                 % Number of cells [Nx, Nr] [-]
+        dx (:,1) double                 % Cell sizes along axial direction [m]
+        dr (1,:) double                 % Cell sizes along radial direction [m]
+        cent_pos_x (:,1) double         % Cell center axial coordinates [m]
+        cent_pos_r (1,:) double         % Cell center radial coordinates [m]
+        face_pos_x (:,1) double         % Face center axial coordinates [m]
+        face_pos_r (1,:) double         % Face center radial coordinates [m]
+        face_area_x (:,:) double        % Axial face areas [m^2]
+        face_area_r (:,:) double        % Radial face areas [m^2]
+        volume (:,:) double             % Control volume cell volumes [m^3]
+        domain_boundary Boundaries {mustBeScalarOrEmpty} % Boundary definitions
     end
     methods
+        % GRID2D Constructs 2D axisymmetric grid.
+        %
+        % Inputs:
+        %   dx (:,1) double - Cell sizes along x [m]
+        %   dr (1,:) double - Cell sizes along r [m]
+        %   offset_r (1,1) double - Radial inner boundary offset [m]
         function obj = Grid2D(dx, dr, offset_r)
             arguments
-                dx (:,1) double % Cell sizes along the x direction
-                dr (1,:) double % Cell sizes along the r direction
-                offset_r (1,1) double % Offset of the first cell face along the r direction
+                dx (:,1) double
+                dr (1,:) double
+                offset_r (1,1) double
             end
-            % Assigning the properties
             obj.sz = [size(dx,1) size(dr,2)];
 
             obj.dx = dx;

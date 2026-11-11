@@ -1,6 +1,13 @@
+% FLOWCOMPONENT Solves 2D axisymmetric volume averaged Navier-Stokes equations for porous media with SIMPLE algorithm.
+% Solves the continuity and momentum transfer equations:
+% Continuity equation: div(rho * v) = 0
+% Momentum transfer equation in the x direction: div((rho * v * vx) / porosity ^ 2) = -dP/dx + div(visc * grad(vx) / porosity) + source terms
+% Momentum transfer equation in the r direction: div((rho * v * vr) / porosity ^ 2) = -dP/dr + div(visc * grad(vr) / porosity) - visc / porosity * vr / r ^ 2 + source terms
+% The -visc / porosity * vr / r ^ 2 term is the geometric term that arises in the cylindrical coordinate system.
+% The drag terms (e.g. Darcy, Darcy-Forchheimer) should be added explicitly as source terms.
 classdef FlowComponent < IComponent
     properties
-        noi (1,1)           % Number of iterations
+        noi (1,1) double = 0        % Number of outer iterations [-]
 
         % Dependencies
         grid Grid2D {mustBeScalarOrEmpty}
@@ -64,7 +71,7 @@ classdef FlowComponent < IComponent
         residual_history_vx (:,1) double                % X component of velocity residual history
         residual_history_vr (:,1) double                % R component of velocity residual history
         residual_history_continuity (:,1) double        % Continuity residual history
-        m (1,1) double = 3                              % Number of initial iterations to monitor continuity residual
+        m (1,1) double = 10                             % Number of initial iterations to monitor continuity residual
         max_continuity_residual (1,1) double            % Maximum unscaled continuity residual during first m iterations
     end
     methods
@@ -182,20 +189,18 @@ classdef FlowComponent < IComponent
             end
         end
 
+        % Calculates the coefficients used in the momentum equations
         function [coeff_vx, coeff_vr] = get_coefficients_v(obj)
-            % Coefficients used to calculate the physical properties at faces
+            % Interpolating properties to faces
             [lin_int_coeffs_x, lin_int_coeffs_r] = linear_interpolation_scheme(obj.grid);
             [lin_int_coeffs_x, lin_int_coeffs_r] = obj.grid.domain_boundary.apply_boundary_condition_value(lin_int_coeffs_x, lin_int_coeffs_r);
             
-            % Properties interpolated to faces
             % Density [kg/m^3]
             [rho_x, rho_r] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.rho);
             % Dynamic viscosity [Pa*s]
             [visc_x, visc_r] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.visc);
             % Porosity [-]
             [porosity_x, porosity_r] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.porosity);
-
-            clear lin_int_coeffs_x lin_int_coeffs_r
 
             % F = rho * v * A / porosity ^ 2 [kg/s]
             Fx = rho_x .* obj.vx_faces .* obj.grid.face_area_x ./ porosity_x .^ 2;
@@ -205,13 +210,10 @@ classdef FlowComponent < IComponent
             Dx = visc_x .* obj.grid.face_area_x ./ porosity_x;
             Dr = visc_r .* obj.grid.face_area_r ./ porosity_r;
 
-            clear rho_x rho_r visc_x visc_r;
-
 
             % Calculating velocities coefficients
             coeff_vx = obj.get_coefficients_vx(Fx, Fr, Dx, Dr);
             coeff_vr = obj.get_coefficients_vr(Fx, Fr, Dx, Dr);
-            clear Fx Fr Dx Dr;
 
 
             % Calculating the volume integral of pressure gradient [N]=[kg*m/s^2]
@@ -230,10 +232,9 @@ classdef FlowComponent < IComponent
             % Adding implicit relaxation to ensure the diagonal dominance
             coeff_vx = implicit_relaxation(coeff_vx, obj.vx, obj.implicit_relaxation_factor_v);
             coeff_vr = implicit_relaxation(coeff_vr, obj.vr, obj.implicit_relaxation_factor_v);
-
-            x = any(any(coeff_vx(:,:,1) - sum(coeff_vx(:,:,2:5),3) < 0)) || any(any(coeff_vr(:,:,1) - sum(coeff_vr(:,:,2:5),3) < 0));
         end
 
+        % Calculates the coefficients used in the momentum equations for the x-component of velocity
         function coeff_vx = get_coefficients_vx(obj, Fx, Fr, Dx, Dr)
             % Values and normal derivatives of velocity at faces
 
@@ -244,21 +245,17 @@ classdef FlowComponent < IComponent
             % Values of normal derivatives [1/s]
             [n_der_vx_x, n_der_vx_r] = evaluate_faces(coeffs_x_n_der_vx, coeffs_r_n_der_vx, obj.vx);
 
-            % Coefficients for the upwind scheme
+            % Coefficients for face values using the deferred correction scheme, which combines the upwind and TVD schemes
             [coeffs_x_upwind, coeffs_r_upwind] = upwind_scheme(obj.grid, obj.vx_faces, obj.vr_faces);
-
-            % Coefficients for the TVD scheme
             [coeffs_x_TVD, coeffs_r_TVD] = TVD_scheme(obj.grid, obj.vx_faces, obj.vr_faces, @van_leer_flux_limiter, n_der_vx_x, n_der_vx_r);
 
-            % Coefficients for the deferred scheme
             [coeffs_x_vx_deferred, coeffs_r_vx_deferred] = deferred_correction_face(coeffs_x_upwind, coeffs_r_upwind, coeffs_x_TVD, coeffs_r_TVD, obj.vx);
             [coeffs_x_vx_deferred, coeffs_r_vx_deferred] = obj.vx_bds.apply_boundary_condition_value(coeffs_x_vx_deferred, coeffs_r_vx_deferred);
-
-            clear n_der_vx_x n_der_vx_r coeffs_x_upwind coeffs_r_upwind coeffs_x_TVD coeffs_r_TVD;
 
             coeff_vx = assemble_coeff_array(Fx, Fr, Dx, Dr, coeffs_x_vx_deferred, coeffs_r_vx_deferred, coeffs_x_n_der_vx, coeffs_r_n_der_vx, obj.srcx, obj.src_linx, obj.grid.volume);
         end
 
+        % Calculates the coefficients used in the momentum equations for the r-component of velocity
         function coeff_vr = get_coefficients_vr(obj, Fx, Fr, Dx, Dr)
             % Values and normal derivatives of velocity at faces
 
@@ -269,17 +266,12 @@ classdef FlowComponent < IComponent
             % Values of normal derivatives [1/s]
             [n_der_vr_x, n_der_vr_r] = evaluate_faces(coeffs_x_n_der_vr, coeffs_r_n_der_vr, obj.vr);
 
-            % Coefficients for the upwind scheme
+            % Coefficients for face values using the deferred correction scheme, which combines the upwind and TVD schemes
             [coeffs_x_upwind, coeffs_r_upwind] = upwind_scheme(obj.grid, obj.vx_faces, obj.vr_faces);
-
-            % Coefficients for the TVD scheme
             [coeffs_x_TVD, coeffs_r_TVD] = TVD_scheme(obj.grid, obj.vx_faces, obj.vr_faces, @van_leer_flux_limiter, n_der_vr_x, n_der_vr_r);
 
-            % Coefficients for the deferred scheme
             [coeffs_x_vr_deferred, coeffs_r_vr_deferred] = deferred_correction_face(coeffs_x_upwind, coeffs_r_upwind, coeffs_x_TVD, coeffs_r_TVD, obj.vr);
             [coeffs_x_vr_deferred, coeffs_r_vr_deferred] = obj.vr_bds.apply_boundary_condition_value(coeffs_x_vr_deferred, coeffs_r_vr_deferred);
-
-            clear n_der_vr_x n_der_vr_r coeffs_x_upwind coeffs_r_upwind coeffs_x_TVD coeffs_r_TVD;
 
         
             coeff_vr = assemble_coeff_array(Fx, Fr, Dx, Dr, coeffs_x_vr_deferred, coeffs_r_vr_deferred, coeffs_x_n_der_vr, coeffs_r_n_der_vr, obj.srcr, obj.src_linr, obj.grid.volume);
@@ -294,6 +286,7 @@ classdef FlowComponent < IComponent
             coeff_vr(:,:,6) = coeff_vr(:,:,6) - geom_term;
         end
 
+        % Calculates the coefficients used in the discretized pressure correction equation
         function coeff_p_corr = get_coefficients_p_corr(obj, coeff_vx_aP, coeff_vr_aP)
             % Coefficients used to calculate the linear interpolation
             [lin_int_coeffs_x, lin_int_coeffs_r] = linear_interpolation_scheme(obj.grid);
@@ -302,18 +295,15 @@ classdef FlowComponent < IComponent
             % Interpolated quantities
             % Density [kg/m^3]
             [rho_x, rho_r] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.rho);
-            % Df [m^3*s/kg]
+            % Df = V / aP [m^3*s/kg]
             [Df_x, ~] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.grid.volume ./ coeff_vx_aP);
             [~, Df_r] = evaluate_faces(lin_int_coeffs_x, lin_int_coeffs_r, obj.grid.volume ./ coeff_vr_aP);
-
-            clear lin_int_coeffs_x lin_int_coeffs_x coeff_vx_aP coeff_vr_aP
 
             % Calculating the coefficients used in the discretized equations
             c_x = rho_x .* obj.grid.face_area_x .* Df_x; % [m^2*s]
             c_r = rho_r .* obj.grid.face_area_r .* Df_r; % [m^2*s]
             Fx = rho_x .* obj.vx_faces .* obj.grid.face_area_x; % [kg/s]
             Fr = rho_r .* obj.vr_faces .* obj.grid.face_area_r; % [kg/s]
-            clear rho_x rho_r coeff_vx_aP_f coeff_vr_aP_f Df_x Df_r
 
             % Calculating coefficients for normal derivatives at faces for pressure
             [coeff_der_p_x, coeff_der_p_r] = central_differencing_scheme(obj.grid);
@@ -340,9 +330,11 @@ classdef FlowComponent < IComponent
                 + c_r(:,1:end-1) .* coeff_der_p_r(:,1:end-1,3) - c_r(:,2:end) .* coeff_der_p_r(:,2:end,3);
         end
 
+        % Performs one outer iteration of the SIMPLE algorithm and returns whether the solution has converged
         function converged = iterate(obj)
             obj.noi = obj.noi + 1;
-
+            rng(obj.noi);
+            
             % Inner iterations
             for i = 1:obj.inner_iters
                 % Updating properties and calculating coefficients of velocity discretized equations
@@ -350,8 +342,8 @@ classdef FlowComponent < IComponent
                 [coeff_vx, coeff_vr] = obj.get_coefficients_v();
 
                 % Calculating the intermediate velocities [m/s]
-                vx_star=solve(coeff_vx, obj.vx, obj.solver_iters_v, randi([1 4], [4 1]), obj.relaxation_factor_v);
-                vr_star=solve(coeff_vr, obj.vr, obj.solver_iters_v, randi([1 4], [4 1]), obj.relaxation_factor_v);
+                vx_star = obj.vx + obj.relaxation_factor_v * (solve_mex(coeff_vx, obj.vx, obj.solver_iters_v, randi([1 4], [4 1]), 1) - obj.vx);
+                vr_star = obj.vr + obj.relaxation_factor_v * (solve_mex(coeff_vr, obj.vr, obj.solver_iters_v, randi([1 4], [4 1]), 1) - obj.vr);
 
                 % Calculating the unrelaxed central coefficients used to
                 % calculate rhie chow correction and the pressure correction [kg/s]
@@ -364,7 +356,7 @@ classdef FlowComponent < IComponent
                 % Calculating the coefficients of the pressure correction equation and solving it
                 coeff_p_corr = obj.get_coefficients_p_corr(coeff_vx_unrelaxed, coeff_vr_unrelaxed);
 
-                p_corr = solve(coeff_p_corr, zeros(obj.grid.sz), obj.solver_iters_p, [1;3;2;4], 1); % [Pa]
+                p_corr = solve_mex(coeff_p_corr, zeros(obj.grid.sz), obj.solver_iters_p, [1;3;2;4], 1); % [Pa]
 
                 % Calculating the pressure force from the pressure correction and using it to correct the velocities
                 % Coefficients for pressure interpolation
@@ -376,8 +368,8 @@ classdef FlowComponent < IComponent
                 p_force_x = obj.grid.volume ./ obj.grid.dx .* (p_corr_x(1:end-1,:) - p_corr_x(2:end,:)); % [N]=[kg*m/s^2]
                 p_force_r = obj.grid.volume ./ obj.grid.dr .* (p_corr_r(:,1:end-1) - p_corr_r(:,2:end)); % [N]=[kg*m/s^2]
 
-                vx_star = vx_star + p_force_x ./ coeff_vx(:,:,1) * obj.relaxation_factor_v; % [m/s]
-                vr_star = vr_star + p_force_r ./ coeff_vr(:,:,1) * obj.relaxation_factor_v; % [m/s]
+                vx_star = vx_star + p_force_x ./ coeff_vx_unrelaxed * obj.relaxation_factor_v; % [m/s]
+                vr_star = vr_star + p_force_r ./ coeff_vr_unrelaxed * obj.relaxation_factor_v; % [m/s]
 
                 % Updating the fields using the relaxation factor
                 obj.p = obj.p + p_corr * obj.relaxation_factor_p; % [Pa]

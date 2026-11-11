@@ -1,7 +1,7 @@
-% Class used for calculating the physical properties of gas mixture and reaction rates
+% SPECIESMANAGERCOMPONENT Manages multicomponent gas mixture properties and chemical reaction rates for the SMR and WGS reactions.
 classdef SpeciesManagerComponent < IComponent
     properties
-        noi (1,1)                               % Number of iterations
+        noi (1,1) double = 0                    % Number of outer iterations [-]
 
         % Dependencies
         grid Grid2D {mustBeScalarOrEmpty}
@@ -18,10 +18,11 @@ classdef SpeciesManagerComponent < IComponent
 
         R double = 8.314472                     % Universal gas constant [J/(mol*K)]
 
-        a double                                % Order of reaction with respect to methane [-]
-        b double                                % Order of reaction with respect to water [-]
-        A_st double                             % Arrhenius constant of the methane steam reforming reaction [mol/(g*s*Pa^(a+b))]
-        E_a double                              % Activation energy of the methane steam reforming reaction [J/mol]
+        a double = 0.89                         % Order of the SMR reaction with respect to methane [-]
+        b double = 0.05                         % Order of the SMR reaction with respect to water [-]
+        A_st double = 1.354e-3                  % Arrhenius constant of the methane steam reforming reaction [mol/(g*s*Pa^(a+b))]
+        E_a double = 122500                     % Activation energy of the methane steam reforming reaction [J/mol]
+
         delta_G double                          % Change of standard Gibbs free energy of water-gas-shift reaction [J/mol]
         delta_G_f double = [-9.567496942495305e-10, 6.090518653514345e-06, -0.017527727943031, 52.367574548268806, -4.299681949526121e+04]
                                                 % Function (polynomial) of change of the standard free energy of the water-gas-shift-reaction [J/mol] in terms of temperature [K]
@@ -39,16 +40,12 @@ classdef SpeciesManagerComponent < IComponent
     end
     methods
         % Constructor
-        function obj = SpeciesManagerComponent(grid, flow, energy, D_function, a, b, A_st, E_a, w_cat, relaxation_factor_R_st, relaxation_factor_R_sh, inner_iters)
+        function obj = SpeciesManagerComponent(grid, flow, energy, D_function, w_cat, relaxation_factor_R_st, relaxation_factor_R_sh, inner_iters)
             arguments
                 grid (1,1) Grid2D
                 flow (1,1) FlowComponent
                 energy (1,1) EnergyComponent
                 D_function (1,1) function_handle        % Function used to calculate species diffusivity in the mixture
-                a (1,1) double                          % Rate of steam-methane reforming reaction with respect to methane [-]
-                b (1,1) double                          % Rate of steam-methane reforming reaction with respect to water [-]
-                A_st (1,1) double                       % Arrhenius constant [mol/(g*s*Pa^(a+b))]
-                E_a (1,1) double                        % Activation energy [J/mol]
                 w_cat (:,:) double                      % Catalyst density [g/m^3]
                 relaxation_factor_R_st (1,1) double     % Relaxation factor of the steam-methane reforming reaction rate
                 relaxation_factor_R_sh (1,1) double     % Relaxation factor of the water-gas-shift reaction rate
@@ -69,10 +66,6 @@ classdef SpeciesManagerComponent < IComponent
             
             obj.D_f = D_function;
 
-            obj.a = a;
-            obj.b = b;
-            obj.A_st = A_st;
-            obj.E_a = E_a;
             obj.w_cat = w_cat;
             
             obj.Jx_sum = zeros(grid.sz + [1 0]);
@@ -138,7 +131,7 @@ classdef SpeciesManagerComponent < IComponent
 
             % Calculating partial pressures for all species
             for i = 1:n_species
-                species_components(i).p_partial = species_components(i).Y .* M_mix_new / species_components(i).M .* obj.flow.p; % [Pa]
+                species_components(i).p_partial = (species_components(i).Y ./ Y_total_new) .* M_mix_new / species_components(i).M .* obj.flow.p; % [Pa]
             end
 
             % Assigning the calculated sum of mass fractions and the molar
@@ -218,34 +211,32 @@ classdef SpeciesManagerComponent < IComponent
             % A quadratic equation is then obtained
 
             % The equilibrium constant [-] - it is multiplied by the molar
-            % masses of species taking part in the reaction (units don't
-            % have to be changed as they cancel one another)
+            % masses of species taking part in the reaction
             K_sh = exp(-obj.delta_G ./ (obj.R * obj.energy.temp)); 
-            K_sh = K_sh * ((co2_component.M * h2_component.M) / (co_component.M * h2o_component.M)); % [-]
+            K_sh_m = K_sh * ((co2_component.M * h2_component.M) / (co_component.M * h2o_component.M)); % [-]
 
             % The coefficients of the quadratic equation
-            A = K_sh .* b_co .* b_h2o - b_co2 .* b_h2; % [m^6*s^2/mol^2]
-            B = -K_sh .* (b_co .* h2o_component.Y + b_h2o .* co_component.Y) - (b_co2 .* h2_component.Y + b_h2 .* co2_component.Y); % [m^3*s/mol]
-            C = K_sh .* co_component.Y .*  h2o_component.Y - co2_component.Y .* h2_component.Y; % [-]
+            A = K_sh_m .* b_co .* b_h2o - b_co2 .* b_h2; % [m^6*s^2/mol^2]
+            B = -K_sh_m .* (b_co .* h2o_component.Y + b_h2o .* co_component.Y) - (b_co2 .* h2_component.Y + b_h2 .* co2_component.Y); % [m^3*s/mol]
+            C = K_sh_m .* co_component.Y .*  h2o_component.Y - co2_component.Y .* h2_component.Y; % [-]
 
             B_2A = -B ./ (2 * A); % [mol/(m^3*s)]
             delta_2A = B .* B - 4 * A .* C;
-            pos_delta = delta_2A >= 0; % Logical mask whether delta is positive
+            pos_delta = delta_2A >= 0; % Logical mask whether delta is non-negative
             delta_2A = sqrt(delta_2A .* pos_delta) ./ (2 * A); % [mol/(m^3*s)]
 
-            % Updating the reaction rate using the relaxation factor
             R_sh_corr = (B_2A - delta_2A) .* pos_delta; % [mol/(m^3*s)]
-            obj.R_sh = obj.R_sh + obj.relaxation_factor_R_sh * R_sh_corr;
+
             % At least one species from each side of the reaction is
-            % missing - the reaction rate is zero
+            % missing - the reaction rate should be zero
             mask = (co_component.Y == 0 | h2o_component.Y == 0) & (co2_component.Y == 0 | h2_component.Y == 0);
-            obj.R_sh(mask) = 0;
+            R_sh_corr(mask) = -obj.R_sh(mask);
+            % Updating the reaction rate using the relaxation factor
+            obj.R_sh = obj.R_sh + obj.relaxation_factor_R_sh * R_sh_corr;
         end
 
         % Updates source terms for all species
         function update_source_terms(obj)
-            sz = obj.grid.sz;
-
             % Stoichiometric coefficients for each species in each reaction [-]
             % Format: species_name: [ν_st, ν_sh] — stoichiometric coefficients
             % Reaction 1 (SMR): CH₄ + H₂O → CO + 3H₂
@@ -285,6 +276,9 @@ classdef SpeciesManagerComponent < IComponent
             species_components = values(obj.species);
             species_names = keys(obj.species);
 
+            % Updating properties
+            obj.update_properties();
+
             for i = 1:obj.inner_iters
                 % Updating properties and performing an inner iteration for every species
                 for j = 1:numel(species_components)
@@ -293,9 +287,6 @@ classdef SpeciesManagerComponent < IComponent
                 
                 obj.update_properties();
             end
-
-            % Updating properties
-            obj.update_properties();
 
             % Calculating the residual and checking convergence
             for j = 1:numel(species_components)

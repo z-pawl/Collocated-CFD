@@ -1,5 +1,10 @@
-% Function returning coefficients used to compute normal derivatives at
-% cell faces.
+% CENTRAL_DIFFERENCING_SCHEME Computes central differencing coefficients for normal derivatives at faces.
+%
+% Inputs:
+%   grid (1,1) Grid2D - Computational grid object
+%
+% Outputs:
+%   coeffs_x, coeffs_r (:,:,3) double - Face normal derivative coefficients [aP, aN, b] ([1/m], [1/m], [variable dependent unit/m])
 function [coeffs_x, coeffs_r] = central_differencing_scheme(grid)
     arguments
         grid (1,1) Grid2D

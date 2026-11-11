@@ -1,3 +1,10 @@
+% LINEAR_INTERPOLATION_SCHEME Calculates linear interpolation coefficients for face values.
+%
+% Inputs:
+%   grid (1,1) Grid2D - Computational grid object
+%
+% Outputs:
+%   coeffs_x, coeffs_r (:,:,3) double - Linear face interpolation coefficients [aP, aN, b] [-]
 function [coeffs_x, coeffs_r] = linear_interpolation_scheme(grid)
     arguments
         grid (1,1) Grid2D

@@ -1,3 +1,11 @@
+% ENTROPY_GENERATION_HEAT_TRANSFER Calculates volumetric entropy generation from heat conduction.
+%
+% Inputs:
+%   grid (1,1) Grid2D - Computational grid
+%   energy_component (1,1) EnergyComponent - Used for temperature and thermal conductivity fields
+%
+% Outputs:
+%   entropy_generation (:,:) double - Local thermal entropy generation rate [W/(m^3*K)]
 function entropy_generation = entropy_generation_heat_transfer(grid, energy_component)
     arguments
         grid (1,1) Grid2D
