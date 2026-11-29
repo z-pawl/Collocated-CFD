@@ -92,7 +92,7 @@ classdef SpeciesComponent < handle
             obj.Jx = zeros(grid.sz + [1 0]);
             obj.Jr = zeros(grid.sz + [0 1]);
 
-            species_manager.add_species(name, obj);
+            species_manager.add_species(obj);
         end
 
         function coeff = get_coefficients(obj)

@@ -11,8 +11,8 @@ function residual = calculate_residual(coeff, field)
     local_residual = calculate_local_residual(coeff, field);
     
     % Scaling factor: sum of absolute diagonal contributions
-    scaling_factor = norm(coeff(:,:,1) .* field, 1);
+    scaling_factor = sum(abs(coeff(:,:,1) .* field), 'all');
     
     % Normalized residual
-    residual = norm(local_residual, 1) / scaling_factor;
+    residual = sum(abs(local_residual), 'all') / scaling_factor;
 end

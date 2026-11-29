@@ -27,41 +27,35 @@ function entropy_generation = entropy_generation_chemical_reaction(grid, energy_
 
     % Reference pressure - 1 bar = 10^5 Pa
     p_ref = 1e5; % [Pa]
-    
-    % Mixture molar mass [g/mol]
-    M_mix = species_manager.M_mix;
-
-    % Involved species
-    ch4 = species_manager.species("CH4");
-    h2o = species_manager.species("H2O");
-    co = species_manager.species("CO");
-    co2 = species_manager.species("CO2");
-    h2 = species_manager.species("H2");
 
     % A small number used to avoid division by zero
     eps = 1e-12;
 
-    % Molar fractions [-]
-    x_ch4 = clip(ch4.Y .* M_mix / ch4.M, eps, inf);
-    x_h2o = clip(h2o.Y .* M_mix / h2o.M, eps, inf);
-    x_co = clip(co.Y .* M_mix / co.M, eps, inf);
-    x_co2 = clip(co2.Y .* M_mix / co2.M, eps, inf);
-    x_h2 = clip(h2.Y .* M_mix / h2.M, eps, inf);
+    entropy_generation = zeros(grid.sz);
 
+    % Calculating the entropy generation for every reaction
+    reaction_components = values(species_manager.reactions);
+    for i = 1:numel(reaction_components)
+        reaction = reaction_components{i};
+        delta_G0 = polyval(reaction.delta_G0r, energy_component.temp); % [J/mol]
+        
+        % Calculating the logarithm of the reaction quotient
+        % ln(Q_r) = sum(nu_i,r * ln(p_i / p_ref))
+        % Q_r - reaction quotient of reaction r
+        % nu_i,r - stoichiometric coefficient of species i in reaction r
+        % p_i - partial pressure of species i [Pa], p_ref - reference pressure [Pa]
+        log_Q = zeros(grid.sz);
+        stoich = reaction.stoichiometric_coefficients;
+        stoich_keys = keys(stoich);
+        for j = 1:numel(stoich_keys)
+            sp_key = stoich_keys(j);
+            p_i = clip(species_manager.species(sp_key).p_partial, eps, inf); % Partial pressure of species [Pa], clipped to avoid log(0) problems
+            log_Q = log_Q + stoich(sp_key) * (log(p_i) - log(p_ref));
+        end
 
-    % SMR reaction
-    delta_G_0_SMR_f = [-5.726839566673235e-09, 3.112077001090684e-05, -0.064421568253950, -1.945144894332013e+02, 2.063669814811843e+05];
-    delta_G_0_SMR = polyval(delta_G_0_SMR_f, energy_component.temp); % [J/mol]
-    Q_SMR = (flow_component.p / p_ref) .^ 2 .* (x_co .* x_h2 .^ 3) ./ (x_ch4 .* x_h2o); % [-]
-    delta_G_SMR = delta_G_0_SMR + species_manager.R * energy_component.temp .* log(Q_SMR);
-    entropy_generation_smr = -delta_G_SMR .* species_manager.R_st ./ energy_component.temp;
-
-    % WGS reaction
-    delta_G_0_WGS = species_manager.delta_G; % [J/mol]
-    Q_WGS = (x_co2 .* x_h2) ./ (x_co .* x_h2o); % [-]
-    delta_G_WGS = delta_G_0_WGS + species_manager.R * energy_component.temp .* log(Q_WGS);
-    entropy_generation_wgs = -delta_G_WGS .* species_manager.R_sh ./ energy_component.temp;
-
-    % [W/(m^3*K)]
-    entropy_generation = (entropy_generation_smr + entropy_generation_wgs);
+        delta_G = delta_G0 + species_manager.R .* energy_component.temp .* log_Q; % [J/mol]
+        
+        reaction_entropy_generation = -delta_G .* reaction.R ./ energy_component.temp; % [W/(m^3*K)]
+        entropy_generation = entropy_generation + reaction_entropy_generation; % [W/(m^3*K)]
+    end
 end

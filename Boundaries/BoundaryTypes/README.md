@@ -8,3 +8,4 @@ Specific boundary condition classes implementing the `IBoundaryType` interface.
 - `FixedNormalDerivativeBoundary.m`: Uniform Neumann boundary condition.
 - `NonUniformFixedValueBoundary.m`: Spatially varying Dirichlet boundary condition.
 - `NonUniformConvectiveBoundary.m`: Spatially varying Robin convective boundary condition.
+- `NonUniformFixedFluxBoundary.m`: Spatially varying Neumann boundary condition specifying fixed inward flux.

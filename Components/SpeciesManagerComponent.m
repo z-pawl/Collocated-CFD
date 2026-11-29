@@ -6,49 +6,32 @@ classdef SpeciesManagerComponent < IComponent
         % Dependencies
         grid Grid2D {mustBeScalarOrEmpty}
         flow FlowComponent {mustBeScalarOrEmpty}
-        energy EnergyComponent {mustBeScalarOrEmpty}
         species dictionary                      % Dictionary of chemical species
+        reactions dictionary                    % Dictionary of chemical reactions
 
         Y_total (:,:) double                    % Sum of mass fractions of all species [-]
         M_mix (:,:) double                      % Molar mass of the mixture [g/mol]
-        R_st (:,:) double                       % Rate of methane/steam reforming reaction [mol/(m^3*s)]
-        R_sh (:,:) double                       % Rate of water-gas-shift reaction [mol/(m^3*s)]
 
         D_f (1,1) function_handle = @(x) 0      % Function used to calculate the effective mass diffusivity in the mixture for all species
 
         R double = 8.314472                     % Universal gas constant [J/(mol*K)]
-
-        a double = 0.89                         % Order of the SMR reaction with respect to methane [-]
-        b double = 0.05                         % Order of the SMR reaction with respect to water [-]
-        A_st double = 1.354e-3                  % Arrhenius constant of the methane steam reforming reaction [mol/(g*s*Pa^(a+b))]
-        E_a double = 122500                     % Activation energy of the methane steam reforming reaction [J/mol]
-
-        delta_G double                          % Change of standard Gibbs free energy of water-gas-shift reaction [J/mol]
-        delta_G_f double = [-9.567496942495305e-10, 6.090518653514345e-06, -0.017527727943031, 52.367574548268806, -4.299681949526121e+04]
-                                                % Function (polynomial) of change of the standard free energy of the water-gas-shift-reaction [J/mol] in terms of temperature [K]
-        w_cat (:,:) double                      % Catalyst density [g/m^3]
 
         Jx_sum (:,:) double                     % Sum of diffusive fluxes in the x direction for all species [kg/s]  
         Jr_sum (:,:) double                     % Sum of diffusive fluxes in the r direction for all species [kg/s]
         urf_J_sum (1,1) double = 0.0001         % Underrelaxation factor used to update the sum of diffusive fluxes
 
         % Solver settings
-        relaxation_factor_R_st (1,1) double     % Relaxation factor of the steam-methane reforming reaction rate
-        relaxation_factor_R_sh (1,1) double     % Relaxation factor of the water-gas-shift reaction rate
         inner_iters (1,1)                       % Number of inner iterations per outer iteration
-        residual_history containers.Map         % Residual history of chemical species
+        residual_history_species containers.Map % Residual history of chemical species
+        residual_history_reactions containers.Map % Residual history of chemical reactions
     end
     methods
         % Constructor
-        function obj = SpeciesManagerComponent(grid, flow, energy, D_function, w_cat, relaxation_factor_R_st, relaxation_factor_R_sh, inner_iters)
+        function obj = SpeciesManagerComponent(grid, flow, D_function, inner_iters)
             arguments
                 grid (1,1) Grid2D
                 flow (1,1) FlowComponent
-                energy (1,1) EnergyComponent
                 D_function (1,1) function_handle        % Function used to calculate species diffusivity in the mixture
-                w_cat (:,:) double                      % Catalyst density [g/m^3]
-                relaxation_factor_R_st (1,1) double     % Relaxation factor of the steam-methane reforming reaction rate
-                relaxation_factor_R_sh (1,1) double     % Relaxation factor of the water-gas-shift reaction rate
                 inner_iters (1,1) double                % Number of inner iterations per outer iteration
             end
 
@@ -57,35 +40,38 @@ classdef SpeciesManagerComponent < IComponent
 
             obj.grid = grid;
             obj.flow = flow;
-            obj.energy = energy;
+            obj.reactions = configureDictionary("string", "cell");
 
             obj.Y_total = ones(grid.sz);
             obj.M_mix = ones(grid.sz);
-            obj.R_st = zeros(grid.sz);
-            obj.R_sh = zeros(grid.sz);
             
             obj.D_f = D_function;
-
-            obj.w_cat = w_cat;
             
             obj.Jx_sum = zeros(grid.sz + [1 0]);
             obj.Jr_sum = zeros(grid.sz + [0 1]);
             
-            obj.relaxation_factor_R_st = relaxation_factor_R_st;
-            obj.relaxation_factor_R_sh = relaxation_factor_R_sh;
             obj.inner_iters = inner_iters;
-            obj.residual_history = containers.Map();
+            obj.residual_history_species = containers.Map();
+            obj.residual_history_reactions = containers.Map();
         end
 
         % Adds a species to the set of governed species
-        function add_species(obj, name, species)
+        function add_species(obj, species)
             arguments
                 obj (1,1) SpeciesManagerComponent
-                name (1,1) string
                 species (1,1) SpeciesComponent
             end
-            obj.species(name) = species;
-            obj.residual_history(name) = zeros([max([obj.noi 10000]) 1]);
+            obj.species(species.name) = species;
+            obj.residual_history_species(species.name) = zeros([max([obj.noi 10000]) 1]);
+        end
+
+        function add_reaction(obj, reaction)
+            arguments
+                obj (1,1) SpeciesManagerComponent
+                reaction (1,1) ChemicalReactionSubcomponent
+            end
+            obj.reactions(reaction.name) = {reaction};
+            obj.residual_history_reactions(reaction.name) = zeros([max([obj.noi 10000]) 1]);
         end
 
         % Updates the physical properties and reaction rates, recalculates 
@@ -94,12 +80,6 @@ classdef SpeciesManagerComponent < IComponent
         function update_properties(obj)
             species_components = values(obj.species);
             n_species = numel(species_components);
-
-            obj.delta_G = polyval(obj.delta_G_f, obj.energy.temp);
-
-            % The water gas shift reaction is updated before clipping the
-            % mass fractions
-            obj.update_wgs_reaction_rate();
 
             % Sum of mass fractions [-]
             Y_total_new = zeros(obj.grid.sz);
@@ -145,7 +125,7 @@ classdef SpeciesManagerComponent < IComponent
             obj.Jr_sum = obj.Jr_sum + obj.urf_J_sum * (Jr_sum_new - obj.Jr_sum);
 
             obj.update_species_diffusivity();
-            obj.update_smr_reaction_rate();
+            obj.update_reaction_rates();
             obj.update_source_terms();
         end
 
@@ -161,109 +141,51 @@ classdef SpeciesManagerComponent < IComponent
             end
         end
 
-        % Updates SMR reaction rate
-        % Rate is calculated using an empirical formula
-        function update_smr_reaction_rate(obj)            
-            ch4_component = obj.species("CH4");
-            h2o_component = obj.species("H2O");
 
-            % The methane steam reforming reaction rate is calculated explicitly
-            % R_st = w_cat * A_st * exp(-E_a/(R*T)) * p_ch4^a * p_h2o^b [mol/(m^3*s)]
-            % = w_cat * A_st * exp(-E_a/(R*T)) * p^(a+b) * X_ch4^a * X_h2o^b
-            % = w_cat * A_st * exp(-E_a/(R*T)) * (p*M_mix)^(a+b) * Y_ch4^a * Y_h2o^b / (M_ch4^a*M_h2o^b)
-            % w_cat - catalyst density [g/m^3], A_st - Arrhenius constant of the methane steam reforming reaction [mol/(g*s*Pa^(a+b))
-            % E_a - activation energy of the methane steam reforming reaction [J/mol], R - universal gas constant [J/(mol*K)], T - temperature [K]
-            % p_i - partial pressure of species i [Pa], p - pressure [Pa], X_i - molar fraction of species i [-], Y_i - mass fraction of species i [-]
-            % M_mix - molar mass of the mixture [kg/mol], M_i - molar mass of species i [kg/mol] 
-            G = obj.w_cat * obj.A_st .* exp(-obj.E_a ./ (obj.R .* obj.energy.temp)) .* (obj.flow.p .* obj.M_mix) .^ (obj.a + obj.b) / (ch4_component.M ^ obj.a * h2o_component.M ^ obj.b); % [mol/(m^3*s)]
-            
-            % Correction to the reaction rate is calculated and the rate is
-            % updated using the underrelaxation factor
-            R_st_corr = G .* ch4_component.Y .^ obj.a .* h2o_component.Y .^ obj.b ./ obj.Y_total .^ (obj.a + obj.b) - obj.R_st;
-            obj.R_st = obj.R_st + obj.relaxation_factor_R_st * R_st_corr;
-        end
-        
-        % Updates WGS reaction rate
-        % Rate is calculated assuming that the reaction is always in equilibrium
-        function update_wgs_reaction_rate(obj)
-            h2o_component = obj.species("H2O");
-            h2_component = obj.species("H2");
-            co_component = obj.species("CO");
-            co2_component = obj.species("CO2");
-
-            % Correction: Y = Y* + b * v * R; b = volume * M / aP
-            % Y - mass fraction [-], v - stoichiometric coefficient [-]
-            % R - reaction rate [mol/(m^3*s)]
-            % b [m^3*s/mol], volume [m^3], M - molar mass [kg/mol]
-            % aP - central coefficient of the discretized transport equation of the species [kg/s]
-            % Molar mass has to be divided by 1000 as its units are g/mol
-            g_TO_kg = 1 / 1000;
-            b_h2o = obj.grid.volume * (h2o_component.M * g_TO_kg) ./ h2o_component.aP;
-            b_h2 = obj.grid.volume * (h2_component.M * g_TO_kg) ./ h2_component.aP;
-            b_co = obj.grid.volume * (co_component.M * g_TO_kg) ./ co_component.aP;
-            b_co2 = obj.grid.volume * (co2_component.M * g_TO_kg) ./ co2_component.aP;
-
-            % The water-gas-shift reaction rate is calculated using a rate
-            % correction approach, the rate is relaxed to prevent oscillations
-
-            % The equation for equilibrium constant is formulated using
-            % mass fractions which are substituted by the correction formula
-            % A quadratic equation is then obtained
-
-            % The equilibrium constant [-] - it is multiplied by the molar
-            % masses of species taking part in the reaction
-            K_sh = exp(-obj.delta_G ./ (obj.R * obj.energy.temp)); 
-            K_sh_m = K_sh * ((co2_component.M * h2_component.M) / (co_component.M * h2o_component.M)); % [-]
-
-            % The coefficients of the quadratic equation
-            A = K_sh_m .* b_co .* b_h2o - b_co2 .* b_h2; % [m^6*s^2/mol^2]
-            B = -K_sh_m .* (b_co .* h2o_component.Y + b_h2o .* co_component.Y) - (b_co2 .* h2_component.Y + b_h2 .* co2_component.Y); % [m^3*s/mol]
-            C = K_sh_m .* co_component.Y .*  h2o_component.Y - co2_component.Y .* h2_component.Y; % [-]
-
-            B_2A = -B ./ (2 * A); % [mol/(m^3*s)]
-            delta_2A = B .* B - 4 * A .* C;
-            pos_delta = delta_2A >= 0; % Logical mask whether delta is non-negative
-            delta_2A = sqrt(delta_2A .* pos_delta) ./ (2 * A); % [mol/(m^3*s)]
-
-            R_sh_corr = (B_2A - delta_2A) .* pos_delta; % [mol/(m^3*s)]
-
-            % At least one species from each side of the reaction is
-            % missing - the reaction rate should be zero
-            mask = (co_component.Y == 0 | h2o_component.Y == 0) & (co2_component.Y == 0 | h2_component.Y == 0);
-            R_sh_corr(mask) = -obj.R_sh(mask);
-            % Updating the reaction rate using the relaxation factor
-            obj.R_sh = obj.R_sh + obj.relaxation_factor_R_sh * R_sh_corr;
+        % Updates the reaction rates of modeled reactions
+        function update_reaction_rates(obj)
+            reaction_components = values(obj.reactions);
+            for i = 1:numel(reaction_components)
+                reaction_components{i}.update_reaction_rate();
+            end
         end
 
         % Updates source terms for all species
         function update_source_terms(obj)
-            % Stoichiometric coefficients for each species in each reaction [-]
-            % Format: species_name: [ν_st, ν_sh] — stoichiometric coefficients
-            % Reaction 1 (SMR): CH₄ + H₂O → CO + 3H₂
-            % Reaction 2 (WGS): CO + H₂O ⇌ CO₂ + H₂
-
-            stoich = {
-              "H2", [3, 1];
-              "CO", [1, -1];
-              "CO2", [0 1];
-              "CH4", [-1 0];
-              "H2O", [-1 -1];
-            };
-
             % The constant source term [kg/(m^3*s)]:
-            % src_i = M_i * (v_st_i * R_st + v_sh_i * R_sh)
+            % src_i = M_i * sum_r (v_r,i * R_r)
             % M_i - molar mass of species i [kg/mol] - values have to be
             % multiplied by 1/1000 as molar mass is in g/mol
-            % v_st_i - stoichiometric coefficient of species i in the MSR reaction [-]; R_st - MSR reaction rate [mol/(m^3*s)]
-            % v_sh_i - stoichiometric coefficient of species i in the WGS reaction [-]; R_sh - WGS reaction rate [mol/(m^3*s)]
+            % v_r,i - stoichiometric coefficient of species i in the reaction r [-]; R_r - reaction rate of the reaction r [mol/(m^3*s)]
             g_TO_kg = 1 / 1000;
-            for i = 1:size(stoich,1)
-                name = stoich{i, 1};
-                coeffs = stoich{i, 2};
 
-                sp = obj.species(name);
-                sp.src = (sp.M * g_TO_kg) * (coeffs(1) * obj.R_st + coeffs(2) * obj.R_sh);
-                % sp.src_lin = zeros(sz); - not changed anywhere else
+            species_components = values(obj.species);
+            reaction_components = values(obj.reactions);
+
+            % Resetting the species source terms
+            for i = 1:numel(species_components)
+                sp = species_components(i);
+                sp.src = zeros(obj.grid.sz);
+            end
+
+            % Accumulate contributions from all reaction
+            for i = 1:numel(reaction_components)
+                r = reaction_components{i};
+                R_r = r.R;
+                stoich = r.stoichiometric_coefficients;
+                stoich_keys = keys(stoich);
+                stoich_vals = values(stoich);
+
+                for j = 1:numel(stoich_keys)
+                    sp = obj.species(stoich_keys(j));
+                    sp.src = sp.src + stoich_vals(j) * R_r;
+                end
+            end
+
+            % Multiplying the source terms by the molar mass
+            for i = 1:numel(species_components)
+                sp = species_components(i);
+                sp.src = sp.src * sp.M * g_TO_kg;
             end
         end
 
@@ -291,10 +213,20 @@ classdef SpeciesManagerComponent < IComponent
             % Calculating the residual and checking convergence
             for j = 1:numel(species_components)
                 res = species_components(j).calculate_scaled_residual();
-                res_hist = obj.residual_history(species_names(j));
+                res_hist = obj.residual_history_species(species_names(j));
                 res_hist(obj.noi) = res;
-                obj.residual_history(species_names(j)) = res_hist;
+                obj.residual_history_species(species_names(j)) = res_hist;
                 converged = converged && res < species_components(j).tol;
+            end
+
+            reaction_components = values(obj.reactions);
+            for j = 1:numel(reaction_components)
+                reaction_component = reaction_components{j};
+                res = reaction_component.calculate_residual();
+                res_hist = obj.residual_history_reactions(reaction_component.name);
+                res_hist(obj.noi) = res;
+                obj.residual_history_reactions(reaction_component.name) = res_hist;
+                converged = converged && res < reaction_component.tol;
             end
         end
     end
