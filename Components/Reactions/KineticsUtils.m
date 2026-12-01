@@ -32,7 +32,7 @@ classdef KineticsUtils
 
             % Partial pressures [bar]
             p_bar = 1e-5 * flow.p;
-            p_floor = 1e-6; % The rate expressions are singular for p_H2 = 0
+            p_floor = 1e-5; % The rate expressions are singular for p_H2 = 0
             pCH4 = p_bar .* X.CH4;
             pH2O = p_bar .* X.H2O;
             pCO  = p_bar .* X.CO;

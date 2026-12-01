@@ -1,5 +1,5 @@
 % SMRMOZDZIERZ Models the steam methane reforming reaction using the reaction rate developed by Mozdzierz et. al.
-classdef SMRMozdzierz < ChemicalReactionSubcomponent
+classdef SMRSciazko < ChemicalReactionSubcomponent
     properties
         name = "SMR"
         stoichiometric_coefficients = dictionary("CH4", -1, "H2O", -1, "CO", 1, "H2", 3)
@@ -23,7 +23,7 @@ classdef SMRMozdzierz < ChemicalReactionSubcomponent
 
     methods
         % Constructor
-        function obj = SMRMozdzierz(species_manager, flow, energy, w_cat, tol, relaxation_factor)
+        function obj = SMRSciazko(species_manager, flow, energy, w_cat, tol, relaxation_factor)
             arguments
                 species_manager (1,1) SpeciesManagerComponent
                 flow (1,1) FlowComponent

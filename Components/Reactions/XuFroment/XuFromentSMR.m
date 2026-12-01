@@ -2,21 +2,21 @@
 % using the intrinsic kinetics of Xu & Froment (1989), AIChE J. 35(1), 88-96.
 classdef XuFromentSMR < ChemicalReactionSubcomponent
     properties
-        name = "XF_SMR"
+        name = "SMR"
         stoichiometric_coefficients = dictionary("CH4", -1, "H2O", -1, "CO", 1, "H2", 3)
 
         % Reaction enthalpy [J/mol] - polynomial of temperature [K]
-        delta_Hr = [-1.515651567024407e-09, 1.538155721897593e-05, -0.055034658100429, 80.715671242009880, 1.861716447722712e+05]
+        delta_Hr = [5.8534256e-16, -4.0231859e-12, 9.0118836e-09, 1.5082131e-06, -4.5042130e-02, 7.6875891e+01, 1.8680197e+05]
         % Reaction change of standard Gibbs free energy [J/mol] - polynomial of temperature [K]
-        delta_G0r = [-5.726839566673235e-09, 3.112077001090684e-05, -0.064421568253950, -1.945144894332013e+02, 2.063669814811843e+05]
+        delta_G0r = [-1.4519827e-15, 1.3162744e-11, -5.0767145e-08, 1.0830294e-04, -1.3547617e-01, -1.6089006e+02, 1.9994336e+05]
 
         % Dependencies
         flow FlowComponent {mustBeScalarOrEmpty}
         energy EnergyComponent {mustBeScalarOrEmpty}
 
         % Standard Gibbs free energy polynomials of the SMR and WGS reactions used for the equilibrium constants [J/mol]
-        G0_smr = [-5.726839566673235e-09, 3.112077001090684e-05, -0.064421568253950, -1.945144894332013e+02, 2.063669814811843e+05]
-        G0_wgs = [-9.567496942495305e-10, 6.090518653514345e-06, -0.017527727943031, 52.367574548268806, -4.299681949526121e+04]
+        G0_smr = [-1.4519827e-15, 1.3162744e-11, -5.0767145e-08, 1.0830294e-04, -1.3547617e-01, -1.6089006e+02, 1.9994336e+05]
+        G0_wgs = [8.7614500e-17, -5.0325980e-13, 4.3839200e-10, 3.6895200e-06, -1.4999006e-02, 5.0930060e+01, -4.2666152e+04]
 
         w_cat (:,:) double      % Catalyst density [g/m^3]
     end
@@ -46,7 +46,8 @@ classdef XuFromentSMR < ChemicalReactionSubcomponent
             % Required species: CH4, H2O, CO, CO2, H2
             [r1, r2, r3] = KineticsUtils.xu_froment_rates(obj.species_manager, obj.flow, obj.energy, obj.G0_smr, obj.G0_wgs);
             rates = {r1, r2, r3};
-            reaction_rate = obj.w_cat .* rates{1}; % [mol/(m^3*s)]
+            eff_fact = 0.04;
+            reaction_rate = eff_fact * obj.w_cat .* rates{1}; % [mol/(m^3*s)]
         end
     end
 end

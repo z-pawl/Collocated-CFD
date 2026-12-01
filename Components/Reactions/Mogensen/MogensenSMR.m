@@ -59,7 +59,7 @@ classdef MogensenSMR < ChemicalReactionSubcomponent
 
             K = KineticsUtils.equilibrium_constant(obj.delta_G0r, T, Rg); % [bar^2]
             % driving = pCH4 - 1e5 * pCO_bar .* pH2_bar .^ 3 ./ (K .* pH2O_bar); % [Pa]
-            driving = pCH4 * (1 - pCO_bar .* pH2_bar .^ 3 ./ (K .* pH2O_bar .* (pCH4 * 1e-5))); % [Pa]
+            driving = pCH4 - pCO_bar .* pH2_bar .^ 3 ./ (K .* pH2O_bar * 1e-5); % [Pa]
 
             inhibition = (1 + obj.K_CO0 .* exp(obj.E_CO ./ (Rg .* T)) .* pCO) .^ 2;
 
